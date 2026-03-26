@@ -1,441 +1,288 @@
 // app/students/index.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     View, Text, TextInput, Pressable,
-    ScrollView, StyleSheet, KeyboardAvoidingView,
-    Platform, Alert, ActivityIndicator,
+    StyleSheet, KeyboardAvoidingView, Platform, ScrollView, Alert, ActivityIndicator,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import Animated, { FadeIn, FadeInDown, FadeInUp } from 'react-native-reanimated';
 import axios from 'axios';
+import * as LocalAuthentication from 'expo-local-authentication';
+import useStore from '../../store/useStore';
+import { BASE_URL } from '../../config';
 
 // ── Constants ──────────────────────────────────────────────
 const PRIMARY     = '#ec5b13';
 const BG          = '#f8f6f6';
 const WHITE       = '#FFFFFF';
-const BORDER      = '#E2E8F0';
-const LABEL       = '#374151';
-const PLACEHOLDER = '#94A3B8';
 const MUTED       = '#64748B';
-const ERROR_COLOR = '#EF4444';
+const PLACEHOLDER = '#94A3B8';
+const SUCCESS     = '#22C55E';
 
-const API_URL   = 'http://192.168.0.109:5000/api/auth';
-const SEMESTERS = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14'];
+const API_URL = `${BASE_URL}/auth`;
 
-// ── Label ──────────────────────────────────────────────────
-const Label = ({ text }) => <Text style={styles.label}>{text}</Text>;
-
-// ── Input Field ────────────────────────────────────────────
-const InputField = ({
-    icon, placeholder, value, onChangeText,
-    keyboardType, secureTextEntry, error, hint,
-}) => (
-    <View>
-        <View style={[styles.inputWrapper, error && styles.inputWrapperError]}>
-            <Text style={styles.inputIcon}>{icon}</Text>
-            <TextInput
-                style={styles.input}
-                placeholder={placeholder}
-                placeholderTextColor={PLACEHOLDER}
-                value={value}
-                onChangeText={onChangeText}
-                keyboardType={keyboardType || 'default'}
-                secureTextEntry={secureTextEntry || false}
-                autoCapitalize="none"
-            />
-        </View>
-        {error
-            ? <Text style={styles.errorText}>⚠️ {error}</Text>
-            : hint
-                ? <Text style={styles.hintText}>{hint}</Text>
-                : null
-        }
-        <View style={{ height: 12 }} />
-    </View>
-);
-
-// ── Pill Selector ──────────────────────────────────────────
-const PillSelector = ({ options, selected, onSelect, error }) => (
-    <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {options.map((opt) => (
-                <Pressable
-                    key={opt}
-                    onPress={() => onSelect(opt === selected ? '' : opt)}
-                    style={[styles.pill, selected === opt && styles.pillActive]}
-                >
-                    <Text style={[styles.pillText, selected === opt && styles.pillTextActive]}>
-                        {opt}
-                    </Text>
-                </Pressable>
-            ))}
-        </ScrollView>
-        {error
-            ? <Text style={styles.errorText}>⚠️ {error}</Text>
-            : null
-        }
-        <View style={{ height: 14 }} />
-    </View>
-);
-
-// ── Main Screen ────────────────────────────────────────────
-const StudentSignup = () => {
+const StudentLogin = () => {
     const router = useRouter();
+    const params = useLocalSearchParams();
+    const { setUser, loginData, setLoginData, clearLoginData } = useStore();
 
-    const [firstName,  setFirstName]  = useState('');
-    const [lastName,   setLastName]   = useState('');
-    const [email,      setEmail]      = useState('');
-    const [phone,      setPhone]      = useState('');
-    const [university, setUniversity] = useState('');
-    const [semester,   setSemester]   = useState('');
-    const [password,   setPassword]   = useState('');
-    const [loading,    setLoading]    = useState(false);
-    const [errors,     setErrors]     = useState({});
+    const [email,    setEmail]    = useState(loginData.email || '');
+    const [password, setPassword] = useState(loginData.password || '');
+    const [showPass, setShowPass] = useState(false);
+    const [loading,  setLoading]  = useState(false);
 
-    // ── Validation ─────────────────────────────────────────
-    const validate = () => {
-        const e = {};
+    // ── Biometric Verification Status (Synchronized with Store) ──
+    const faceVerified   = loginData.face_verified;
+    const fingerVerified = loginData.finger_verified;
+    const voiceVerified  = loginData.voice_verified;
 
-        if (!firstName.trim())
-            e.firstName = 'First name is required';
+    const secFactorVerified = fingerVerified || voiceVerified;
 
-        if (!lastName.trim())
-            e.lastName = 'Last name is required';
+    // ── Sync with Store ──
+    useEffect(() => {
+        if (params.face_verified === 'true') setLoginData({ face_verified: true });
+        if (params.sec_factor_verified === 'true') setLoginData({ finger_verified: true });
+        if (params.voice_verified === 'true') setLoginData({ voice_verified: true });
+    }, [params.face_verified, params.sec_factor_verified, params.voice_verified]);
 
-        if (!email.trim())
-            e.email = 'Email is required';
-        else if (!email.includes('@'))
-            e.email = 'Email must contain @';
+    useEffect(() => {
+        setLoginData({ email, password });
+    }, [email, password]);
 
-        if (!phone.trim())
-            e.phone = 'Phone number is required';
-        else if (!phone.startsWith('03'))
-            e.phone = 'Phone must start with 03';
-        else if (phone.length < 11)
-            e.phone = 'Phone must be 11 digits';
+    // ── Login Execution ──────────────────────────────
+    const handleFingerprint = async () => {
+        const hasHardware = await LocalAuthentication.hasHardwareAsync();
+        const isEnrolled = await LocalAuthentication.isEnrolledAsync();
 
-        if (!university.trim())
-            e.university = 'University name is required';
+        if (!hasHardware) {
+            Alert.alert("Not Supported", "Your device does not support fingerprint scanning.");
+            return;
+        }
+        if (!isEnrolled) {
+            Alert.alert("No Fingerprints", "Please set up fingerprints in your device settings first.");
+            return;
+        }
 
-        if (!semester)
-            e.semester = 'Please select a semester';
+        try {
+            const result = await LocalAuthentication.authenticateAsync({
+                promptMessage: 'Confirm identity',
+                fallbackLabel: 'Use Passcode',
+            });
 
-        if (!password)
-            e.password = 'Password is required';
-        else if (password.length < 6)
-            e.password = 'Password must be at least 6 characters';
-
-        setErrors(e);
-        return Object.keys(e).length === 0;
+            if (result.success) {
+                setLoginData({ finger_verified: true });
+                Alert.alert('✅ Done', 'Fingerprint verified locally.');
+            }
+        } catch (e) {
+            Alert.alert("Error", "Biometric service error.");
+        }
     };
 
-    // ── Handle Signup ──────────────────────────────────────
-    const handleSignup = async () => {
-        if (!validate()) return;
+    const handleLogin = async () => {
+        if (!email.trim() || !password.trim()) {
+            Alert.alert('Error', 'Please enter email and password');
+            return;
+        }
+
+        if (!faceVerified) {
+            Alert.alert('Face Required', 'Face verification is mandatory for login.');
+            return;
+        }
+
+        if (!secFactorVerified) {
+            Alert.alert('Second Factor Required', 'Please complete either Fingerprint or Voice verification.');
+            return;
+        }
 
         setLoading(true);
         try {
-            const response = await axios.post(`${API_URL}/signup`, {
-                firstName,
-                lastName,
-                email,
-                phone,
-                university,
-                semester,
+            const response = await axios.post(`${API_URL}/login`, {
+                email: email.trim().toLowerCase(),
                 password,
+                faceVerified: faceVerified,
+                secFactorVerified: secFactorVerified
             });
 
-            Alert.alert(
-                '✅ Account Created!',
-                response.data.message || 'Signup successful!',
-                [{ text: 'Login Now', onPress: () => router.push('/students/login') }]
-            );
+            setUser(response.data.user);
+            clearLoginData();
+            router.replace('/students/student_dashboard');
 
         } catch (error) {
-            const msg = error.response?.data?.message || 'Signup failed. Try again.';
-            Alert.alert('❌ Error', msg);
+            const msg = error.response?.data?.message || 'Invalid credentials. Please try again.';
+            Alert.alert('Login Error', msg);
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <Animated.View entering={FadeIn.duration(400)} style={styles.container}>
+                <View style={styles.blobTopLeft} />
+                <View style={styles.blobBottomRight} />
 
-                {/* ── Header ── */}
-                <View style={styles.header}>
-                    <Pressable onPress={() => router.back()} style={styles.backBtn}>
-                        <Text style={styles.backArrow}>←</Text>
-                    </Pressable>
-                    <View style={styles.headerCenter}>
-                        <View style={styles.headerIconBox}>
-                            <Text style={{ fontSize: 20 }}>🎓</Text>
-                        </View>
-                        <View>
-                            <Text style={styles.headerTitle}>Kiety Meet</Text>
-                            <Text style={styles.headerSub}>Student Registration</Text>
-                        </View>
-                    </View>
-                    <View style={{ width: 40 }} />
-                </View>
+                <Pressable onPress={() => { clearLoginData(); router.replace('/home'); }} style={styles.backBtn}>
+                    <Text style={styles.backArrow}>←</Text>
+                </Pressable>
 
-                <ScrollView
-                    contentContainerStyle={styles.scroll}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                >
-                    {/* ── Hero Banner ── */}
-                    <Animated.View entering={FadeInDown.duration(500).delay(100)} style={styles.heroBanner}>
-                        <Text style={styles.heroTitle}>Create your account</Text>
-                        <Text style={styles.heroSub}>
-                            Join the academic portal to manage your courses, attendance, and biometric profile.
-                        </Text>
-                        <Text style={styles.heroBgEmoji}>🏛️</Text>
+                <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                    <Animated.View entering={FadeInDown.duration(600).delay(100)} style={styles.topSection}>
+                        <View style={styles.logoCircle}>
+                            <Text style={styles.logoEmoji}>🎓</Text>
+                        </View>
+                        <Text style={styles.welcomeTitle}>Student Login</Text>
+                        <Text style={styles.welcomeSub}>Guided Secure Access</Text>
                     </Animated.View>
 
-                    {/* ── Personal Info ── */}
-                    <Animated.View entering={FadeInDown.duration(500).delay(150)} style={styles.section}>
-
-                        {/* First + Last Name */}
-                        <View style={styles.row}>
-                            <View style={styles.halfField}>
-                                <Label text="First Name" />
-                                <InputField
-                                    icon="👤" placeholder="John"
-                                    value={firstName} onChangeText={setFirstName}
-                                    error={errors.firstName}
-                                />
-                            </View>
-                            <View style={styles.halfField}>
-                                <Label text="Last Name" />
-                                <InputField
-                                    icon="👤" placeholder="Doe"
-                                    value={lastName} onChangeText={setLastName}
-                                    error={errors.lastName}
-                                />
-                            </View>
-                        </View>
-
-                        {/* Email + Phone */}
-                        <View style={styles.row}>
-                            <View style={styles.halfField}>
-                                <Label text="Email" />
-                                <InputField
-                                    icon="✉️" placeholder="student@uni.edu"
-                                    value={email} onChangeText={setEmail}
+                    <Animated.View entering={FadeInDown.duration(600).delay(200)} style={styles.card}>
+                        <View style={styles.fieldGroup}>
+                            <Text style={styles.fieldLabel}>University Email</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.inputIcon}>✉️</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="your@uni.edu"
+                                    placeholderTextColor={PLACEHOLDER}
+                                    value={email}
+                                    onChangeText={setEmail}
                                     keyboardType="email-address"
-                                    error={errors.email}
-                                />
-                            </View>
-                            <View style={styles.halfField}>
-                                <Label text="Phone" />
-                                <InputField
-                                    icon="📱" placeholder="03xxxxxxxxx"
-                                    value={phone} onChangeText={setPhone}
-                                    keyboardType="phone-pad"
-                                    hint="Must start with 03"
-                                    error={errors.phone}
+                                    autoCapitalize="none"
                                 />
                             </View>
                         </View>
+                        <View style={styles.fieldGroup}>
+                            <Text style={styles.fieldLabel}>Password</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.inputIcon}>🔒</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="••••••"
+                                    placeholderTextColor={PLACEHOLDER}
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    secureTextEntry={!showPass}
+                                />
+                                <Pressable onPress={() => setShowPass(!showPass)}>
+                                    <Text style={styles.eyeIcon}>{showPass ? '🙈' : '👁️'}</Text>
+                                </Pressable>
+                            </View>
+                        </View>
 
-                        {/* University */}
-                        <Label text="University Name" />
-                        <InputField
-                            icon="🏛️" placeholder="Fast NUCES"
-                            value={university} onChangeText={setUniversity}
-                            error={errors.university}
-                        />
-
-                        {/* Semester */}
-                        <Label text="Semester" />
-                        <PillSelector
-                            options={SEMESTERS}
-                            selected={semester}
-                            onSelect={setSemester}
-                            error={errors.semester}
-                        />
-
-                        {/* Password */}
-                        <Label text="Password" />
-                        <InputField
-                            icon="🔒" placeholder="Min. 6 characters"
-                            value={password} onChangeText={setPassword}
-                            secureTextEntry
-                            hint="At least 6 characters"
-                            error={errors.password}
-                        />
-                    </Animated.View>
-
-                    {/* ── Biometric Section ── */}
-                    <Animated.View entering={FadeInDown.duration(500).delay(300)} style={styles.biometricBox}>
-                        <Text style={styles.biometricTitle}>BIOMETRIC REGISTRATION PROGRESS</Text>
-                        <View style={styles.biometricRow}>
-                            {[
-                                { icon: '😊', label: 'Face',   active: true  },
-                                { icon: '🎙️', label: 'Voice',  active: false },
-                                { icon: '👆',  label: 'Finger', active: false },
-                            ].map((item, i) => (
-                                <React.Fragment key={item.label}>
-                                    <View style={styles.bioItem}>
-                                        <View style={[styles.bioCircle, item.active && styles.bioCircleActive]}>
-                                            <Text style={{ fontSize: 26 }}>{item.icon}</Text>
-                                        </View>
-                                        <Text style={styles.bioLabel}>{item.label}</Text>
+                        {/* ── Biometric Section ── */}
+                        <View style={styles.bioSection}>
+                            <Text style={styles.bioHeader}>BIOMETRIC VERIFICATION</Text>
+                            <Text style={styles.bioSubheader}>Face (Mandatory) + Finger or Voice</Text>
+                            
+                            <View style={styles.bioRow}>
+                                {/* Face Icon */}
+                                <Pressable 
+                                    style={styles.bioItem}
+                                    onPress={() => router.push({
+                                        pathname: '/Authentication/',
+                                        params: { role: 'student', mode: 'verify', returnTo: '/students/' }
+                                    })}
+                                >
+                                    <View style={[styles.bioCircle, faceVerified && styles.bioCircleDone]}>
+                                        <Text style={{ fontSize: 24, opacity: faceVerified ? 1 : 0.5 }}>😊</Text>
+                                        {faceVerified && <View style={styles.doneCheck}><Text style={styles.doneCheckText}>✓</Text></View>}
                                     </View>
-                                    {i < 2 && <View style={styles.bioLine} />}
-                                </React.Fragment>
-                            ))}
+                                    <Text style={[styles.bioLabel, faceVerified && styles.bioLabelDone]}>Face</Text>
+                                </Pressable>
+
+                                <View style={styles.bioDivider} />
+
+                                {/* Fingerprint Icon */}
+                                <Pressable 
+                                    style={styles.bioItem}
+                                    onPress={handleFingerprint}
+                                >
+                                    <View style={[styles.bioCircle, fingerVerified && styles.bioCircleDone]}>
+                                        <Text style={{ fontSize: 24, opacity: fingerVerified ? 1 : 0.5 }}>👆</Text>
+                                        {fingerVerified && <View style={styles.doneCheck}><Text style={styles.doneCheckText}>✓</Text></View>}
+                                    </View>
+                                    <Text style={[styles.bioLabel, fingerVerified && styles.bioLabelDone]}>Finger</Text>
+                                </Pressable>
+
+                                <View style={styles.bioOr}><Text style={styles.bioOrText}>OR</Text></View>
+
+                                {/* Voice Icon */}
+                                <Pressable 
+                                    style={styles.bioItem}
+                                    onPress={() => router.push({
+                                        pathname: '/Authentication/voice_recog',
+                                        params: { role: 'student', mode: 'verify', returnTo: '/students/' }
+                                    })}
+                                >
+                                    <View style={[styles.bioCircle, voiceVerified && styles.bioCircleDone]}>
+                                        <Text style={{ fontSize: 24, opacity: voiceVerified ? 1 : 0.5 }}>🎙️</Text>
+                                        {voiceVerified && <View style={styles.doneCheck}><Text style={styles.doneCheckText}>✓</Text></View>}
+                                    </View>
+                                    <Text style={[styles.bioLabel, voiceVerified && styles.bioLabelDone]}>Voice</Text>
+                                </Pressable>
+                            </View>
                         </View>
-                        <Text style={styles.biometricNote}>
-                            Biometric enrollment will be required upon first login
-                        </Text>
-                    </Animated.View>
-
-                    {/* ── Submit ── */}
-                    <Animated.View entering={FadeInDown.duration(500).delay(350)} style={{ paddingHorizontal: 20 }}>
-                        <Pressable
-                            style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
-                            onPress={handleSignup}
-                            disabled={loading}
-                        >
-                            {loading
-                                ? <ActivityIndicator color={WHITE} />
-                                : <Text style={styles.submitText}>Complete Signup</Text>
-                            }
+                        <Pressable style={[styles.loginBtn, loading && styles.loginBtnDisabled]} onPress={handleLogin} disabled={loading}>
+                            {loading ? <ActivityIndicator color={WHITE} /> : <Text style={styles.loginBtnText}>Login</Text>}
                         </Pressable>
-                    </Animated.View>
 
-                    {/* ── Login Link ── */}
-                    <Animated.View entering={FadeInDown.duration(500).delay(400)} style={styles.loginLinkRow}>
-                        <Text style={styles.loginLinkText}>Already have an account? </Text>
-                        <Pressable onPress={() => router.push('/students/login')}>
-                            <Text style={styles.loginLink}>Login here</Text>
-                        </Pressable>
+                        <View style={styles.signupRow}>
+                            <Text style={styles.signupText}>New student? </Text>
+                            <Pressable onPress={() => router.replace('/students/signup')}>
+                                <Text style={styles.signupLink}>Create account</Text>
+                            </Pressable>
+                        </View>
                     </Animated.View>
-
-                    <View style={styles.footer} />
                 </ScrollView>
             </Animated.View>
         </KeyboardAvoidingView>
     );
 };
 
-export default StudentSignup;
+export default StudentLogin;
 
-// ── Styles ─────────────────────────────────────────────────
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: BG },
-
-    header: {
-        flexDirection: 'row', alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16, paddingTop: 52, paddingBottom: 12,
-        backgroundColor: 'rgba(248,246,246,0.95)',
-        borderBottomWidth: 1, borderBottomColor: BORDER,
-    },
-    backBtn: { width: 40, height: 40, justifyContent: 'center' },
-    backArrow: { fontSize: 22, color: MUTED },
-    headerCenter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    headerIconBox: {
-        width: 40, height: 40, borderRadius: 10,
-        backgroundColor: `${PRIMARY}18`,
-        alignItems: 'center', justifyContent: 'center',
-    },
-    headerTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
-    headerSub: { fontSize: 11, color: MUTED, fontWeight: '500' },
-
-    scroll: { paddingBottom: 40 },
-
-    heroBanner: {
-        margin: 20, borderRadius: 16,
-        backgroundColor: `${PRIMARY}12`,
-        borderWidth: 1, borderColor: `${PRIMARY}20`,
-        padding: 24, overflow: 'hidden',
-    },
-    heroTitle: { fontSize: 22, fontWeight: '800', color: '#0F172A', marginBottom: 6 },
-    heroSub: { fontSize: 14, color: MUTED, lineHeight: 20 },
-    heroBgEmoji: {
-        position: 'absolute', right: -10, bottom: -10,
-        fontSize: 80, opacity: 0.08,
-    },
-
-    section: { paddingHorizontal: 20, marginBottom: 4 },
-    row: { flexDirection: 'row', gap: 12 },
-    halfField: { flex: 1 },
-    label: { fontSize: 13, fontWeight: '600', color: LABEL, marginBottom: 6 },
-
-    inputWrapper: {
-        flexDirection: 'row', alignItems: 'center',
-        backgroundColor: WHITE, borderWidth: 1, borderColor: BORDER,
-        borderRadius: 12, paddingHorizontal: 12, height: 50,
-    },
-    inputWrapperError: { borderColor: ERROR_COLOR },
-    inputIcon: { fontSize: 16, marginRight: 8 },
+    blobTopLeft: { position: 'absolute', top: -40, left: -40, width: 200, height: 200, borderRadius: 100, backgroundColor: `${PRIMARY}12` },
+    blobBottomRight: { position: 'absolute', bottom: -60, right: -60, width: 260, height: 260, borderRadius: 130, backgroundColor: `${PRIMARY}08` },
+    backBtn: { position: 'absolute', top: 52, left: 20, zIndex: 10, padding: 8 },
+    backArrow: { fontSize: 24, color: MUTED, fontWeight: '600' },
+    scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 48, paddingHorizontal: 20 },
+    topSection: { alignItems: 'center', marginBottom: 28 },
+    logoCircle: { width: 72, height: 72, borderRadius: 36, backgroundColor: `${PRIMARY}15`, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+    logoEmoji: { fontSize: 34 },
+    welcomeTitle: { fontSize: 28, fontWeight: '800', color: '#0F172A', letterSpacing: -0.5, marginBottom: 6 },
+    welcomeSub: { fontSize: 14, color: MUTED, fontWeight: '500' },
+    card: { width: '100%', backgroundColor: WHITE, borderRadius: 20, borderWidth: 1, borderColor: `${PRIMARY}15`, padding: 24, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.08, shadowRadius: 24, elevation: 6 },
+    fieldGroup: { marginBottom: 16 },
+    fieldLabel: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 8, marginLeft: 2 },
+    inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: BG, borderRadius: 12, paddingHorizontal: 14, height: 52 },
+    inputIcon: { fontSize: 16, marginRight: 10 },
     input: { flex: 1, fontSize: 14, color: '#0F172A' },
+    eyeIcon: { fontSize: 18, paddingLeft: 8 },
+    loginBtn: { backgroundColor: PRIMARY, borderRadius: 14, paddingVertical: 17, alignItems: 'center', marginVertical: 10, shadowColor: PRIMARY, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 7 },
+    loginBtnDisabled: { opacity: 0.6 },
+    loginBtnText: { color: WHITE, fontSize: 16, fontWeight: '800', letterSpacing: 0.5 },
+    signupRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 20 },
+    signupText: { fontSize: 13, color: MUTED },
+    signupLink: { fontSize: 13, fontWeight: '800', color: PRIMARY },
+    progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 30 },
+    progressStep: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#E2E8F0', alignItems: 'center', justifyContent: 'center' },
+    stepCheck: { color: WHITE, fontSize: 12, fontWeight: 'bold' },
+    progressLine: { width: 40, height: 2, backgroundColor: '#E2E8F0' },
 
-    hintText: { fontSize: 11, color: MUTED, marginTop: 4, marginLeft: 2 },
-    errorText: { fontSize: 11, color: ERROR_COLOR, marginTop: 4, marginLeft: 2 },
-
-    pill: {
-        paddingHorizontal: 14, paddingVertical: 8,
-        borderRadius: 50, borderWidth: 1,
-        borderColor: BORDER, backgroundColor: WHITE, marginRight: 8,
-    },
-    pillActive: { backgroundColor: PRIMARY, borderColor: PRIMARY },
-    pillText: { fontSize: 12, fontWeight: '600', color: MUTED },
-    pillTextActive: { color: WHITE },
-
-    biometricBox: {
-        marginHorizontal: 20, marginTop: 8, marginBottom: 24,
-        backgroundColor: `${PRIMARY}08`, borderRadius: 16, padding: 24,
-        borderWidth: 1, borderColor: `${PRIMARY}15`,
-    },
-    biometricTitle: {
-        fontSize: 10, fontWeight: '800', letterSpacing: 1.5,
-        color: LABEL, textAlign: 'center', marginBottom: 20,
-    },
-    biometricRow: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    },
-    bioItem: { alignItems: 'center', gap: 8 },
-    bioCircle: {
-        width: 60, height: 60, borderRadius: 30,
-        backgroundColor: WHITE, alignItems: 'center', justifyContent: 'center',
-        borderWidth: 1.5, borderColor: BORDER,
-        shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
-    },
-    bioCircleActive: { borderColor: PRIMARY },
-    bioLabel: {
-        fontSize: 10, fontWeight: '700', color: MUTED,
-        textTransform: 'uppercase', letterSpacing: 1,
-    },
-    bioLine: { width: 28, height: 1, backgroundColor: BORDER, marginHorizontal: 6, marginBottom: 20 },
-    biometricNote: {
-        fontSize: 10, color: MUTED,
-        textAlign: 'center', marginTop: 16, fontStyle: 'italic',
-    },
-
-    submitBtn: {
-        backgroundColor: PRIMARY, paddingVertical: 18,
-        borderRadius: 14, alignItems: 'center',
-        shadowColor: PRIMARY, shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.35, shadowRadius: 16, elevation: 8,
-    },
-    submitBtnDisabled: { opacity: 0.6 },
-    submitText: { color: WHITE, fontSize: 17, fontWeight: '800', letterSpacing: 0.5 },
-
-    loginLinkRow: {
-        flexDirection: 'row', justifyContent: 'center',
-        alignItems: 'center', marginTop: 20,
-    },
-    loginLinkText: { fontSize: 13, color: MUTED },
-    loginLink: { fontSize: 13, fontWeight: '700', color: PRIMARY },
-
-    footer: { marginTop: 32, paddingVertical: 24, backgroundColor: '#F1F5F9' },
+    // Biometric Styles
+    bioSection: { marginTop: 10, marginBottom: 20, padding: 15, backgroundColor: '#fcfcfc', borderRadius: 16, borderWidth: 1, borderColor: '#f1f1f1' },
+    bioHeader: { fontSize: 10, fontWeight: '800', color: MUTED, letterSpacing: 1.5, textAlign: 'center', marginBottom: 4 },
+    bioSubheader: { fontSize: 9, color: MUTED, textAlign: 'center', marginBottom: 15, fontStyle: 'italic' },
+    bioRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly' },
+    bioItem: { alignItems: 'center', gap: 6 },
+    bioCircle: { width: 50, height: 50, borderRadius: 25, backgroundColor: WHITE, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#e2e8f0' },
+    bioCircleDone: { borderColor: SUCCESS, backgroundColor: '#F0FDF4' },
+    bioLabel: { fontSize: 9, fontWeight: '700', color: MUTED, textTransform: 'uppercase' },
+    bioLabelDone: { color: SUCCESS },
+    doneCheck: { position: 'absolute', top: -4, right: -4, width: 18, height: 18, borderRadius: 9, backgroundColor: SUCCESS, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: WHITE },
+    doneCheckText: { color: WHITE, fontSize: 9, fontWeight: '900' },
+    bioDivider: { width: 1, height: 30, backgroundColor: '#e2e8f0' },
+    bioOr: { backgroundColor: '#f1f1f1', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+    bioOrText: { fontSize: 8, fontWeight: '800', color: MUTED },
 });

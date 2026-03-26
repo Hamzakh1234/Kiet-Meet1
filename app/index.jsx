@@ -245,3 +245,4 @@ const styles = StyleSheet.create({
 
 // cd "C:\Users\ma\Desktop\MY PERHAI\react native course\my-app"
 // npx expo start -c
+// npx expo run:android

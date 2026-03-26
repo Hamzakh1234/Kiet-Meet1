@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { 
     View, Text, ScrollView, Pressable, StyleSheet, 
-    SafeAreaView, TextInput, Image, StatusBar 
+    TextInput, Image, StatusBar 
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
